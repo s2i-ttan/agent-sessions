@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Session atlas | Agent Sessions</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+<header class="mast">
+  <div class="wrap">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="9" fill="#384ac2"/>
+        <g fill="none" stroke="#fff" stroke-width="1.7" stroke-linejoin="round">
+          <path d="m5 12 11-6 11 6-11 6zM5 16l11 6 11-6M5 20l11 6 11-6"/>
+        </g>
+      </svg>
+      Agent Sessions
+    </div>
+    <div class="mast-actions">
+      <span id="live">Connecting</span>
+      <button id="rescan" type="button"><span aria-hidden="true">⟳</span> Rescan</button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="atlas-heading">
+    <div>
+      <h1>Session atlas<span aria-hidden="true">.</span></h1>
+      <p>Trace a project across agents, then open the conversations behind it.</p>
+    </div>
+    <div class="switcher" role="group" aria-label="Workspace view">
+      <button id="map-tab" type="button" aria-pressed="true" aria-controls="route-view"><span aria-hidden="true">⌘</span> Route map</button>
+      <button id="index-tab" type="button" aria-pressed="false" aria-controls="index-view"><span aria-hidden="true">☰</span> Session index</button>
+      <button id="prompts-tab" type="button" aria-pressed="false" aria-controls="prompts-view"><span aria-hidden="true">✎</span> Prompts</button>
+      <button id="insights-tab" type="button" aria-pressed="false" aria-controls="insights-view"><span aria-hidden="true">◔</span> Insights</button>
+    </div>
+  </section>
+
+  <!-- 1. Route map -->
+  <section id="route-view" aria-label="Project route map">
+    <div class="map-shell">
+      <header class="map-heading">
+        <div>
+          <div class="map-title">
+            <svg viewBox="0 0 28 28" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.3"><path d="M3 8h6c5 0 5 12 10 12h6M3 20h6c5 0 5-12 10-12h6"/><circle cx="4" cy="8" r="2" fill="white"/><circle cx="24" cy="8" r="2" fill="white"/></g></svg>
+            <h2>Project connections</h2>
+          </div>
+          <p>All indexed projects across Claude, Codex, Pi, and Agy.</p>
+        </div>
+        <div class="map-controls">
+          <input id="map-search" type="search" aria-label="Filter projects on map" placeholder="Filter projects…">
+          <select id="scope" aria-label="Projects on map">
+            <option value="shared">Shared projects</option>
+            <option value="all">All projects</option>
+          </select>
+          <button id="tour" type="button" aria-pressed="false" disabled><span aria-hidden="true">▶</span> Play tour</button>
+        </div>
+      </header>
+      <div id="map-status" role="status">Drawing the map…</div>
+      <div id="map-layout" hidden>
+        <div class="rail-map">
+          <div class="plot-head"><span>Agent lines</span><span>Project stops</span></div>
+          <svg id="plot" role="group" aria-label="Routes between agents and projects"></svg>
+          <div class="map-key">
+            <span><i></i>Selected route</span>
+            <span><i></i>Other routes</span>
+            <div class="paging">
+              <button id="map-prev" type="button" aria-label="Previous projects">‹</button>
+              <span id="map-page"></span>
+              <button id="map-next" type="button" aria-label="Next projects">›</button>
+            </div>
+          </div>
+        </div>
+        <section class="spotlight" aria-labelledby="spot-name">
+          <div class="spot-label">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="6"/><circle cx="10" cy="10" r="2"/><path d="M10 1v4m0 10v4M1 10h4m10 0h4"/></svg>
+            Selected stop
+            <span id="spot-source" class="badge subtle" hidden></span>
+          </div>
+          <h3 id="spot-name"></h3>
+          <p id="spot-path"></p>
+          <div id="spot-count"></div>
+          <div id="spot-lines" aria-label="Sessions by agent"></div>
+          <div id="recent"></div>
+          <div class="spot-actions">
+            <button id="open-index" type="button">Browse project sessions</button>
+            <button id="open-project-prompts" type="button" class="secondary-btn">Browse project prompts</button>
+          </div>
+        </section>
+      </div>
+      <footer class="map-foot">
+        <p id="map-scope"></p>
+        <button id="refresh-map" type="button" title="Update the map from the local index">↻ Update map</button>
+      </footer>
+    </div>
+    <section class="trail-section" id="trail-section" hidden aria-labelledby="trail-title">
+      <header><h2 id="trail-title">Session trail</h2><p id="trail-caption"></p></header>
+      <ol id="trail"></ol>
+    </section>
+    <footer class="atlas-footer">
+      <span>Agent Sessions <span aria-hidden="true">/</span> Local workspace</span>
+      <span class="footer-right">
+        <span id="footprint">Reading the local index…</span>
+        <button id="footer-health-btn" type="button" class="link-btn">Data health</button>
+      </span>
+    </footer>
+  </section>
+
+  <!-- 2. Session index -->
+  <div class="workspace" id="index-view" hidden>
+    <aside>
+      <div class="sect-head"><h2>Projects</h2><span id="project-count" class="count"></span></div>
+      <input id="project-search" type="search" aria-label="Find a project" placeholder="Find a project…">
+      <div id="projects" aria-label="Project filters"></div>
+    </aside>
+    <section class="library">
+      <div class="sect-head">
+        <h2>Session index</h2>
+        <span id="matches" class="count" role="status"></span>
+        <button id="reset" type="button" hidden>Clear filters</button>
+      </div>
+      <div class="filters">
+        <label class="search">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="5.3"/><path d="m12 12 5 5"/></svg>
+          <input id="query" type="search" placeholder="Search titles, prompts, or folders" aria-label="Search sessions">
+          <kbd>/</kbd>
+        </label>
+        <select id="range" aria-label="Time window">
+          <option value="all">All time</option>
+          <option value="today">Today</option>
+          <option value="7">Last 7 days</option>
+          <option value="30">Last 30 days</option>
+        </select>
+        <select id="sort" aria-label="Sort sessions">
+          <option value="updated">Latest</option>
+          <option value="relevance">Relevance</option>
+          <option value="cost">Cost</option>
+        </select>
+      </div>
+      <div class="index-subbar">
+        <div id="agents" aria-label="Agent filters"></div>
+        <div class="index-toggles">
+          <button id="starred-only" type="button" class="chip-btn" aria-pressed="false">★ Starred</button>
+          <label class="check-inline"><input type="checkbox" id="show-children"> Show child sessions</label>
+        </div>
+      </div>
+      <div id="list">Loading sessions…</div>
+      <button id="more" type="button" hidden>Load more sessions</button>
+    </section>
+  </div>
+
+  <!-- 3. Prompts -->
+  <section id="prompts-view" class="prompts-view" hidden aria-label="Prompts, skills, and templates">
+    <div class="prompts-toolbar">
+      <div class="filters">
+        <label class="search">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="5.3"/><path d="m12 12 5 5"/></svg>
+          <input id="prompt-query" type="search" placeholder="Search your prompts" aria-label="Search prompts">
+        </label>
+        <select id="prompt-project" aria-label="Prompt project filter">
+          <option value="">All projects</option>
+        </select>
+        <select id="prompt-kind" aria-label="Prompt category">
+          <option value="substantive">Substantive</option>
+          <option value="all">All kinds</option>
+          <option value="skill">Skills</option>
+          <option value="command">Commands</option>
+          <option value="short">Short</option>
+          <option value="interrupt">Interrupts</option>
+        </select>
+        <select id="prompt-range" aria-label="Prompt time window">
+          <option value="all">All time</option>
+          <option value="today">Today</option>
+          <option value="7">Last 7 days</option>
+          <option value="30">Last 30 days</option>
+        </select>
+        <button id="prompt-reset" type="button" hidden>Clear filters</button>
+      </div>
+      <div id="prompt-agents" aria-label="Prompt agent filters"></div>
+    </div>
+    <div class="prompts-grid">
+      <section class="top-prompts-panel" aria-label="Prompt highlights">
+        <div class="panel-tabs" role="group" aria-label="Prompt sidebar view">
+          <button type="button" data-ptab="top" aria-pressed="true">Top 20</button>
+          <button type="button" data-ptab="skills" aria-pressed="false">Top Skills</button>
+          <button type="button" data-ptab="templates" aria-pressed="false">Templates</button>
+        </div>
+        <div id="ptab-top">
+          <div class="sect-head"><h2 id="top-prompts-title">Top 20 prompts</h2><span id="top-prompt-count" class="count"></span></div>
+          <ol id="top-prompts"></ol>
+        </div>
+        <div id="ptab-skills" hidden>
+          <div class="sect-head"><h2>Skills &amp; commands</h2><span id="skills-count" class="count"></span></div>
+          <ol id="skills-list"></ol>
+        </div>
+        <div id="ptab-templates" hidden>
+          <div class="sect-head"><h2>Saved templates</h2><span id="templates-count" class="count"></span></div>
+          <div id="templates-list"></div>
+        </div>
+      </section>
+      <section class="daily-prompts-panel" aria-labelledby="daily-prompts-title">
+        <div class="sect-head">
+          <h2 id="daily-prompts-title">Daily prompts</h2>
+          <span id="prompt-matches" class="count" role="status"></span>
+        </div>
+        <div id="prompt-list">Loading prompts…</div>
+        <button id="prompt-more" type="button" hidden>Load more prompts</button>
+      </section>
+    </div>
+  </section>
+
+  <!-- 4. Insights -->
+  <section id="insights-view" class="insights-view" hidden aria-label="Usage and quality insights">
+    <div class="insights-bar">
+      <div class="panel-tabs" role="group" aria-label="Insights section">
+        <button type="button" data-itab="overview" aria-pressed="true">Overview</button>
+        <button type="button" data-itab="tools" aria-pressed="false">Tools &amp; Friction</button>
+        <button type="button" data-itab="arena" aria-pressed="false">Arena</button>
+        <button type="button" data-itab="health" aria-pressed="false">Data Health</button>
+      </div>
+      <div class="insights-filters">
+        <select id="insights-agent" aria-label="Insights agent filter">
+          <option value="">All agents</option>
+          <option value="claude">Claude</option>
+          <option value="codex">Codex</option>
+          <option value="pi">Pi</option>
+          <option value="agy">Agy</option>
+        </select>
+        <select id="insights-range" aria-label="Insights time range">
+          <option value="all">All time</option>
+          <option value="7">Last 7 days</option>
+          <option value="30" selected>Last 30 days</option>
+          <option value="90">Last 90 days</option>
+        </select>
+      </div>
+    </div>
+
+    <div id="itab-overview">
+      <div id="kpi-grid" class="kpi-grid">Loading overview…</div>
+      <div class="insight-card">
+        <div class="card-head">
+          <h3>Daily activity</h3>
+          <div class="mini-switch" role="group" aria-label="Daily metric">
+            <button type="button" data-daily-metric="cost" aria-pressed="true">Cost</button>
+            <button type="button" data-daily-metric="output" aria-pressed="false">Output</button>
+            <button type="button" data-daily-metric="sessions" aria-pressed="false">Sessions</button>
+          </div>
+        </div>
+        <div id="daily-chart"></div>
+      </div>
+      <div class="two-col">
+        <div class="insight-card">
+          <h3>180-day activity heatmap</h3>
+          <div id="activity-heatmap"></div>
+        </div>
+        <div class="insight-card">
+          <h3>Peak hours (weekday × hour)</h3>
+          <div id="weekhour-heatmap"></div>
+        </div>
+      </div>
+      <div class="two-col">
+        <div class="insight-card">
+          <h3>Models</h3>
+          <div id="models-table" class="table-wrap"></div>
+        </div>
+        <div class="insight-card">
+          <h3>Top costliest sessions</h3>
+          <div id="top-cost-list"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="itab-tools" hidden>
+      <div class="two-col">
+        <div class="insight-card">
+          <h3>Tool kinds</h3>
+          <div id="tools-kind-table" class="table-wrap"></div>
+        </div>
+        <div class="insight-card">
+          <h3>Top failing targets</h3>
+          <div id="tools-fail-table" class="table-wrap"></div>
+        </div>
+      </div>
+      <div class="two-col">
+        <div class="insight-card">
+          <h3>Tool names</h3>
+          <div id="tools-name-table" class="table-wrap"></div>
+        </div>
+        <div class="insight-card">
+          <h3>Friction leaderboard <span class="badge subtle">Heuristic</span></h3>
+          <div id="friction-list"></div>
+        </div>
+      </div>
+      <div class="insight-card">
+        <h3>Hotspot files</h3>
+        <div id="hotspot-files" class="table-wrap"></div>
+        <div id="file-sessions-drawer" hidden></div>
+      </div>
+    </div>
+
+    <div id="itab-arena" hidden>
+      <p class="muted-note">Same substantive opening prompt (or skill) sent across two or more top-level sessions.</p>
+      <div id="arena-list">Loading Arena groups…</div>
+    </div>
+
+    <div id="itab-health" hidden>
+      <div id="health-panel">Loading data health…</div>
+    </div>
+  </section>
+</main>
+
+<!-- Enhanced Reader dialog -->
+<dialog id="reader" aria-labelledby="reader-title">
+  <div class="reader-top">
+    <div class="reader-top-left">
+      <strong id="reader-mode-label">Transcript</strong>
+      <button id="toggle-reader-mode" type="button" hidden>View full session</button>
+    </div>
+    <form method="dialog"><button autofocus>Close <span aria-hidden="true">×</span></button></form>
+  </div>
+  <div class="reader-content">
+    <div id="reader-tree" class="tree-bar" hidden></div>
+    <h2 id="reader-title">Opening session…</h2>
+    <p id="meta"></p>
+    <div id="reader-annotation" class="annotation-bar" hidden>
+      <button id="ann-star" type="button" aria-pressed="false" title="Star this session">☆ Star</button>
+      <input id="ann-tags" type="text" placeholder="Tags (comma-separated)" aria-label="Session tags">
+      <input id="ann-note" type="text" placeholder="Quick note…" aria-label="Session note">
+      <span id="ann-status" class="muted-note"></span>
+    </div>
+    <details id="usage" hidden><summary>Session token usage</summary><ul></ul></details>
+    <div id="actions"></div>
+
+    <!-- Single-turn view -->
+    <div id="turn-view" hidden>
+      <div class="turn-meta" id="turn-meta"></div>
+      <div class="turn-nav">
+        <button id="turn-prev" type="button">← Previous turn</button>
+        <button id="turn-next" type="button">Next turn →</button>
+        <button id="turn-copy" type="button">Copy turn</button>
+        <button id="turn-open-full" type="button" class="primary-btn">Open full session</button>
+      </div>
+      <article class="turn-card">
+        <div class="msg-head"><strong>You</strong></div>
+        <div id="turn-question" class="body"></div>
+      </article>
+      <article class="turn-card">
+        <div class="msg-head"><strong id="turn-assistant-label">Assistant</strong></div>
+        <div id="turn-reply" class="body"></div>
+      </article>
+    </div>
+
+    <!-- Full-session view -->
+    <div id="full-view">
+      <div id="options" hidden>
+        <label><input type="checkbox" id="tools"> Tool activity</label>
+        <label><input type="checkbox" id="thinking"> Thinking</label>
+        <input id="reader-find" type="search" placeholder="Find in session…" aria-label="Find in session">
+        <span id="reader-find-count" class="count" hidden></span>
+      </div>
+      <details id="reader-outline" hidden>
+        <summary>Prompt outline</summary>
+        <ol id="reader-outline-list"></ol>
+      </details>
+      <div id="messages"></div>
+      <button id="reader-load-more" type="button" hidden>Load more messages</button>
+    </div>
+  </div>
+  <div id="reader-note" role="status"></div>
+</dialog>
+<div id="notice" role="status"></div>
+</body>
+</html>
