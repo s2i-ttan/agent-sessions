@@ -5,7 +5,7 @@ LABEL="com.${USER:-$(id -un)}.agent-sessions"
 PLIST_DIR="$HOME/Library/LaunchAgents"
 PLIST_PATH="$PLIST_DIR/$LABEL.plist"
 LOG_DIR="$HOME/Library/Logs"
-REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+REPO_DIR="$(cd "$(dirname "$0")/.." && pwd -P)"
 NODE_BIN="$(command -v node)" || { echo "Install Node.js 24 or later." >&2; exit 1; }
 if ! "$NODE_BIN" -e 'process.exit(Number(process.versions.node.split(".")[0]) < 24 ? 1 : 0)'; then
   echo "Install Node.js 24 or later." >&2
