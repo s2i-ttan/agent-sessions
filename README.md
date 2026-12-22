@@ -6,21 +6,31 @@ The web service listens on `http://127.0.0.1:4789` and indexes local files. Only
 
 ## Quick Start
 
-On macOS, install Node.js 24 or later and Git. With SSH access to this repository, run from the folder where you want to keep the app:
+On macOS, run this in Terminal to install or update:
 
 ```bash
-git clone git@github.com:s2i-ttan/agent-sessions.git && npm --prefix agent-sessions run service:install
+curl -fsSL https://raw.githubusercontent.com/s2i-ttan/agent-sessions/main/install.sh | bash
 ```
 
-Open [Agent Sessions](http://127.0.0.1:4789). The service starts now and at login. Keep the cloned folder in place. No `npm install` is needed to run the app.
+Open [Agent Sessions](http://127.0.0.1:4789). The service starts now and at login. No Git, GitHub account, or `sudo` is needed.
 
-Run the commands below from inside `agent-sessions`.
+The [installer](install.sh) downloads `main` to `~/.local/share/agent-sessions/app`. It uses Node.js 24+ if available. Otherwise it downloads Node.js 24 from nodejs.org, checks its SHA-256 checksum, and installs it under `app/bin` without changing your system. Updates replace the app folder, not your databases. If you previously installed from a clone, the login service will switch to this copy.
+
+Stop the service and disable login startup without deleting your data:
+
+```bash
+bash ~/.local/share/agent-sessions/app/scripts/uninstall-launchd.sh
+```
 
 The project picker shows each folder’s total reported tokens. Open a session to see that folder’s per-model counts under **Project token usage**. Counts cover all time and all agents in that folder, include cache tokens, and exclude unreported usage. They are not billing estimates.
 
-Run manually (if not using the background service):
+## Run from source
+
+With Node.js 24+ and Git, run manually instead of using the background service:
 
 ```bash
+git clone https://github.com/s2i-ttan/agent-sessions.git
+cd agent-sessions
 npm start
 ```
 
@@ -71,7 +81,7 @@ It exposes these read-only tools:
 - `get_project_context`
 - `get_usage_summary`
 
-Replace `/path/to/agent-sessions` with the absolute path of the clone. If the client cannot find `node`, use the path from `command -v node`.
+Replace `/path/to/agent-sessions` with the absolute path of the clone or the installed `app` folder. If the client cannot find `node`, use the path from `command -v node` or the installed `app/bin/node`.
 
 ### Claude Code / Agy (`mcpServers` JSON)
 

@@ -51,8 +51,19 @@ cat > "$PLIST_PATH" <<EOF
 </plist>
 EOF
 
-launchctl bootout "gui/$UID_NUM/$LABEL" 2>/dev/null || true
+if launchctl bootout "gui/$UID_NUM/$LABEL" 2>/dev/null; then
+  # bootout can return while the old service still owns the label.
+  for ((i = 0; i < 50; i++)); do
+    launchctl print "gui/$UID_NUM/$LABEL" >/dev/null 2>&1 || break
+    sleep 0.1
+  done
+fi
 launchctl bootstrap "gui/$UID_NUM" "$PLIST_PATH"
+if ! curl -fs --noproxy '*' --retry 5 --retry-delay 1 --retry-connrefused --max-time 3 \
+    "http://127.0.0.1:$PORT/api/health" >/dev/null; then
+  echo "Service did not respond. Check $LOG_DIR/agent-sessions.err.log" >&2
+  exit 1
+fi
 
 echo "Installed and started $LABEL"
 echo "Web UI: http://127.0.0.1:$PORT"
