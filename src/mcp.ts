@@ -77,7 +77,7 @@ const TOOLS = [
       properties: {
         query: {
           type: "string",
-          description: "Search keywords or phrase.",
+          description: "Space-separated keywords in any order. All must match.",
         },
         agent: {
           type: "string",
@@ -395,7 +395,7 @@ function handleToolCall(
     const limit =
       typeof args.limit === "number" ? Math.min(Math.max(args.limit, 1), 100) : 15;
 
-    const { items, total } = db.querySessions({ q: query, agent, project, limit });
+    const { items, total } = db.querySessions({ q: query, agent, project, limit, sort: "relevance" });
     const compact = items.map((s) => ({
       id: s.id,
       agent: s.agent,

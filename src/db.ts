@@ -32,28 +32,8 @@ export function escapeLike(s: string): string {
   return s.replace(/[\\%_]/g, (ch) => "\\" + ch);
 }
 
-function buildFtsQuery(raw: string): string | null {
-  const tokens = raw
-    .trim()
-    .split(/\s+/)
-    .map((t) => t.replace(/["*():^]/g, "").trim())
-    .filter(Boolean);
-  if (tokens.length === 0) return null;
-  return tokens.map((t) => `"${t}"`).join(" AND ");
-}
-
-function buildTrigramQuery(raw: string): string | null {
-  const tokens = raw
-    .trim()
-    .split(/\s+/)
-    .map((t) => t.replace(/"/g, "").trim())
-    .filter((t) => t.length >= 3);
-  if (tokens.length === 0) return null;
-  return tokens.map((t) => `"${t}"`).join(" AND ");
-}
-
-function hasCjk(s: string): boolean {
-  return /[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/.test(s);
+function buildFtsQuery(terms: string[]): string {
+  return terms.map((term) => `"${term.replaceAll('"', '""')}"`).join(" AND ");
 }
 
 function sanitizeSentinels(text: string): string {
@@ -176,7 +156,7 @@ type DbSessionRow = {
   children_cost_usd?: number | null;
   cost_usd?: number | null;
   tool_errors?: number | null;
-  raw_snippet?: string | null;
+  fts_rowid?: number | null;
 };
 
 function parseTokensByModel(raw: string | null | undefined): Record<string, number> | undefined {
@@ -782,19 +762,30 @@ export class SessionDb {
     return row ?? null;
   }
 
-  private enrichRowsWithSnippets(rows: DbSessionRow[], q: string): SessionMeta[] {
-    const bodyStmt = this.db.prepare("SELECT body FROM sessions_fts WHERE id = ?");
-    return rows.map((r) => {
-      const meta = rowToMeta(r);
-      if (q) {
-        const bodyRow = bodyStmt.get(r.id) as { body: string } | undefined;
-        meta.matchSnippet = buildMatchSnippet(
-          bodyRow?.body || `${r.title}\n${r.preview}`,
-          q,
-        );
-      }
-      return meta;
-    });
+  private enrichRowsWithSnippets(rows: DbSessionRow[], q: string, ftsQuery: string): SessionMeta[] {
+    if (!rows.length) return [];
+    const exactIds = rows.flatMap((r) => r.fts_rowid ?? []);
+    if (exactIds.length === rows.length) {
+      const snippets = this.db.prepare(
+        `SELECT id, snippet(sessions_fts, -1, '\uE000', '\uE001', '…', 20) AS snippet
+         FROM sessions_fts WHERE rowid IN (${rows.map(() => "?").join(",")})
+         AND sessions_fts MATCH ?`,
+      ).all(...exactIds, ftsQuery) as Array<{ id: string; snippet: string }>;
+      const byId = new Map(snippets.map(({ id, snippet }) => [
+        id, snippet.replaceAll("[[H]]", "").replaceAll("[[/H]]", "")
+          .replaceAll("\uE000", "[[H]]").replaceAll("\uE001", "[[/H]]"),
+      ]));
+      return rows.map((r) => ({ ...rowToMeta(r), matchSnippet: byId.get(r.id) }));
+    }
+    // sessions_fts.id is unindexed. Fetch the whole page in one pass.
+    const bodies = this.db
+      .prepare(`SELECT id, body FROM sessions_fts WHERE id IN (${rows.map(() => "?").join(",")})`)
+      .all(...rows.map((r) => r.id)) as Array<{ id: string; body: string }>;
+    const byId = new Map(bodies.map(({ id, body }) => [id, body]));
+    return rows.map((r) => ({
+      ...rowToMeta(r),
+      matchSnippet: buildMatchSnippet(byId.get(r.id) || `${r.title}\n${r.preview}`, q),
+    }));
   }
 
   querySessions(query: SessionQuery): { items: SessionMeta[]; total: number } {
@@ -885,114 +876,48 @@ export class SessionDb {
       return { items: rows.map(rowToMeta), total: countRow.cnt };
     }
 
-    // 1. Non-CJK query -> FTS5 unicode61 with bm25 relevance and safe sentinel snippet.
-    if (!hasCjk(q)) {
-      const ftsMatch = buildFtsQuery(q);
-      if (ftsMatch) {
-        const conds = [...baseConds, "sessions_fts MATCH ?"];
-        const params = [...baseParams, ftsMatch];
-        const where = `WHERE ${conds.join(" AND ")}`;
-        const ftsOrder =
-          query.sort === "relevance"
-            ? "bm25(sessions_fts), s.updated_at DESC"
-            : orderBy;
-        try {
-          const countRow = this.db
-            .prepare(
-              `SELECT COUNT(*) AS cnt
-               FROM sessions s
-               JOIN sessions_fts ON sessions_fts.id = s.id
-               ${where}`,
-            )
-            .get(...params) as { cnt: number };
-          if (countRow.cnt > 0) {
-            const rows = this.db
-              .prepare(
-                `SELECT ${selectEnriched},
-                        snippet(sessions_fts, 4, '__H_OPEN__', '__H_CLOSE__', '…', 20) AS raw_snippet
-                 FROM sessions s
-                 JOIN sessions_fts ON sessions_fts.id = s.id
-                 ${joinEnriched}
-                 ${where}
-                 ORDER BY ${ftsOrder}
-                 LIMIT ? OFFSET ?`,
-              )
-              .all(...params, limit, offset) as DbSessionRow[];
-            const items = rows.map((r) => {
-              const meta = rowToMeta(r);
-              if (r.raw_snippet) {
-                meta.matchSnippet = r.raw_snippet
-                  .replaceAll("[[H]]", "")
-                  .replaceAll("[[/H]]", "")
-                  .replaceAll("__H_OPEN__", "[[H]]")
-                  .replaceAll("__H_CLOSE__", "[[/H]]");
-              }
-              return meta;
-            });
-            return { items, total: countRow.cnt };
-          }
-        } catch {
-          // Fall through to LIKE query if FTS5 rejects syntax.
-        }
-      }
+    if (q.includes("\0")) return { items: [], total: 0 };
+    const terms = [...new Set(q.split(/\s+/))];
+    const long = terms.filter((term) => [...term].length >= 3);
+    const short = terms.filter((term) => [...term].length < 3);
+    const substring: string[] = [];
+    const ftsQuery = buildFtsQuery(terms);
+    const params = [ftsQuery, ...baseParams];
+    if (long.length) {
+      substring.push("s.rowid IN (SELECT rowid FROM sessions_fts_trigram WHERE sessions_fts_trigram MATCH ?)");
+      params.push(buildFtsQuery(long));
+    }
+    if (/^[a-z0-9]{1,2}$/i.test(q)) {
+      // Keep short words like "go" out of longer words when a whole-word hit exists.
+      const scope = baseConds.length ? `WHERE ${baseConds.join(" AND ")}` : "";
+      substring.push(`NOT EXISTS (SELECT 1 FROM exact JOIN sessions s ON s.id = exact.id ${scope})`);
+      params.push(...baseParams);
+    }
+    if (short.length) {
+      // Trigrams cannot match one or two characters. Require every short term too.
+      const checks = short.map(() => "body LIKE ? ESCAPE '\\'").join(" AND ");
+      substring.push(`s.id IN (SELECT id FROM sessions_fts WHERE ${checks})`);
+      params.push(...short.map((term) => `%${escapeLike(term)}%`));
     }
 
-    // 2. CJK query >= 3 chars -> trigram index (searchText already includes title, cwd, and body).
-    if (hasCjk(q) && q.length >= 3) {
-      const triMatch = buildTrigramQuery(q);
-      if (triMatch) {
-        try {
-          const conds = [
-            ...baseConds,
-            "s.rowid IN (SELECT rowid FROM sessions_fts_trigram WHERE sessions_fts_trigram MATCH ?)",
-          ];
-          const params = [...baseParams, triMatch];
-          const where = `WHERE ${conds.join(" AND ")}`;
-          const rows = this.db
-            .prepare(
-              `SELECT ${selectEnriched}, COUNT(*) OVER() AS _total
-               FROM sessions s
-               ${joinEnriched}
-               ${where}
-               ORDER BY ${orderBy}
-               LIMIT ? OFFSET ?`,
-            )
-            .all(...params, limit, offset) as Array<DbSessionRow & { _total: number }>;
-          let total = rows.length > 0 ? rows[0]._total : 0;
-          if (rows.length === 0 && offset > 0) {
-            const countRow = this.db
-              .prepare(`SELECT COUNT(*) AS cnt FROM sessions s ${where}`)
-              .get(...params) as { cnt: number };
-            total = countRow.cnt;
-          }
-          if (total > 0) {
-            return {
-              items: this.enrichRowsWithSnippets(rows, q),
-              total,
-            };
-          }
-        } catch {
-          // Fall through to LIKE scan if trigram rejects syntax.
-        }
-      }
-    }
-
-    // 3. Substring fallback (1-2 CJK chars or partial tokens).
-    const pattern = `%${escapeLike(q)}%`;
-    const conds = [
-      ...baseConds,
-      "(s.title LIKE ? ESCAPE '\\' OR s.preview LIKE ? ESCAPE '\\' OR COALESCE(s.cwd, '') LIKE ? ESCAPE '\\' OR s.id IN (SELECT id FROM sessions_fts WHERE body LIKE ? ESCAPE '\\'))",
-    ];
-    const params = [...baseParams, pattern, pattern, pattern, pattern];
+    const exact = `WITH exact AS MATERIALIZED (
+      SELECT id, rowid AS fts_rowid, rank FROM sessions_fts WHERE sessions_fts MATCH ?
+    )`;
+    const joinExact = "LEFT JOIN exact ON exact.id = s.id";
+    const conds = [...baseConds, `(exact.id IS NOT NULL OR (${substring.join(" AND ")}))`];
     const where = `WHERE ${conds.join(" AND ")}`;
+    const searchOrder = query.sort === "relevance"
+      ? "exact.rank ASC NULLS LAST, s.updated_at DESC"
+      : orderBy;
 
     const rows = this.db
       .prepare(
-        `SELECT ${selectEnriched}, COUNT(*) OVER() AS _total
+        `${exact} SELECT ${selectEnriched}, exact.fts_rowid, COUNT(*) OVER() AS _total
          FROM sessions s
+         ${joinExact}
          ${joinEnriched}
          ${where}
-         ORDER BY ${orderBy}
+         ORDER BY ${searchOrder}
          LIMIT ? OFFSET ?`,
       )
       .all(...params, limit, offset) as Array<DbSessionRow & { _total: number }>;
@@ -1000,12 +925,12 @@ export class SessionDb {
     let total = rows.length > 0 ? rows[0]._total : 0;
     if (rows.length === 0 && offset > 0) {
       const countRow = this.db
-        .prepare(`SELECT COUNT(*) AS cnt FROM sessions s ${where}`)
+        .prepare(`${exact} SELECT COUNT(*) AS cnt FROM sessions s ${joinExact} ${where}`)
         .get(...params) as { cnt: number };
       total = countRow.cnt;
     }
 
-    return { items: this.enrichRowsWithSnippets(rows, q), total };
+    return { items: this.enrichRowsWithSnippets(rows, q, ftsQuery), total };
   }
 
   getStats(): SessionStats {

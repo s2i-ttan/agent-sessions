@@ -379,6 +379,22 @@ test("adapters, indexer, search (English + CJK), export, HTTP, and MCP", async (
       assert.equal(cjkPiRes.total, 1);
       assert.equal(cjkPiRes.items[0].agent, "pi");
 
+      assert.equal(db.querySessions({ q: "定位 地图" }).total, 1);
+      assert.equal(db.querySessions({ q: "地理定位 北京" }).total, 0);
+      assert.equal(db.querySessions({ q: "mark 地图" }).total, 1);
+      assert.equal(db.querySessions({ q: "marker _" }).total, 0);
+      assert.equal(db.querySessions({ q: "kuber indent" }).total, 1);
+
+      assert.equal(db.querySessions({ q: "at" }).total, 1);
+      assert.equal(db.querySessions({ q: "at", agent: "codex" }).total, 1);
+
+      const builds = db.querySessions({ q: "build", sort: "relevance" });
+      assert.deepEqual(builds.items.map((s) => s.agent), ["agy", "pi"]);
+      assert.equal(builds.total, 2);
+      assert.ok(builds.items[1].matchSnippet?.includes("[[H]]build[[/H]]s"));
+      assert.equal(db.querySessions({ q: "build", agent: "pi" }).total, 1);
+      assert.deepEqual(db.querySessions({ q: "build", offset: 2 }), { items: [], total: 2 });
+
       // Agy check
       const agyDetail = indexer.getSessionDetail("agy:agy-3333");
       assert.ok(agyDetail);

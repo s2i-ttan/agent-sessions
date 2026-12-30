@@ -73,7 +73,7 @@ You can let any coding agent search and read past chats from the other three age
 
 It exposes these read-only tools:
 - `list_sessions`
-- `search_sessions`
+- `search_sessions` finds sessions that contain all space-separated terms in any order, such as `搜索 MCP`. Whole-word matches rank above partial matches. For a single one- or two-character English word, partial matches appear only if no whole word matches the filters.
 - `search_messages`: search a single Pi session by `id` and literal `query`, including tool output before compaction. Pass a match's `entryId`, `olderEntryId` or `newerEntryId` as `entryId` instead of `query` for a 6,000-character page of that message. Continue either mode with `offset: nextOffset`. Only text on the last saved branch is returned, with context edits applied.
 - `read_session`
 - `find_prompts`
